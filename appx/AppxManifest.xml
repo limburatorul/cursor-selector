@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Microsoft Store package. msix.ps1 fills ${...} and packs it with CursorSelector.exe.
+     Cursor Selector applies a scheme by writing the cursor file paths to HKCU\Control Panel\Cursors (and the scheme to
+     its Schemes subkey) and telling Windows with SPI_SETCURSORS; the files live in its library in
+     %APPDATA%\ProtagonistLabs\Cursor Selector. Windows itself reads both, so neither may be virtualized: flexible
+     virtualization excludes only that registry key and %APPDATA%\ProtagonistLabs. Every other write stays
+     virtualized. Those exclusions exist from Windows 11 on (Windows 10 ignores them and would virtualize the
+     cursor key, so nothing would change on screen), hence MinVersion 10.0.22000. -->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:virtualization="http://schemas.microsoft.com/appx/manifest/virtualization/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap3 desktop virtualization rescap">
+  <Identity Name="${IDENTITY}" Publisher="${PUBLISHER}" Version="${VERSION}" ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>${DISPLAY_NAME}</DisplayName>
+    <PublisherDisplayName>${PUBLISHER_DISPLAY}</PublisherDisplayName>
+    <Description>Preview and apply Windows cursor schemes.</Description>
+    <Logo>assets\StoreLogo.png</Logo>
+    <virtualization:FileSystemWriteVirtualization>
+      <virtualization:ExcludedDirectories>
+        <virtualization:ExcludedDirectory>$(KnownFolder:RoamingAppData)\ProtagonistLabs</virtualization:ExcludedDirectory>
+      </virtualization:ExcludedDirectories>
+    </virtualization:FileSystemWriteVirtualization>
+    <virtualization:RegistryWriteVirtualization>
+      <virtualization:ExcludedKeys>
+        <virtualization:ExcludedKey>HKEY_CURRENT_USER\Control Panel\Cursors</virtualization:ExcludedKey>
+      </virtualization:ExcludedKeys>
+    </virtualization:RegistryWriteVirtualization>
+  </Properties>
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.22000.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+  <Capabilities>
+    <Capability Name="internetClient" />
+    <rescap:Capability Name="runFullTrust" />
+    <rescap:Capability Name="unvirtualizedResources" />
+  </Capabilities>
+  <Applications>
+    <Application Id="CursorSelector" Executable="CursorSelector.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="${DISPLAY_NAME}" Description="${DISPLAY_NAME}" BackgroundColor="transparent"
+        Square150x150Logo="assets\Square150x150Logo.png" Square44x44Logo="assets\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="assets\Wide310x150Logo.png" />
+      </uap:VisualElements>
+      <Extensions>
+        <!-- The other studio apps start Cursor Selector through this. -->
+        <uap3:Extension Category="windows.appExecutionAlias" Executable="CursorSelector.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap3:AppExecutionAlias>
+            <desktop:ExecutionAlias Alias="ProtagonistCursorSelector.exe" />
+          </uap3:AppExecutionAlias>
+        </uap3:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+</Package>

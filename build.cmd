@@ -30,4 +30,6 @@ if errorlevel 1 (
     echo BUILD ESUAT
     exit /b 1
 )
+rem Signs with the studio's certificate; a checkout without the tools folder beside it builds unsigned.
+if exist "%~dp0..\tools\sign.ps1" powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\tools\sign.ps1" "%~dp0CursorSelector.exe" || exit /b 1
 echo Gata: %~dp0CursorSelector.exe

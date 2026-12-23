@@ -1,6 +1,9 @@
 # What's new, built into the exe (build.cmd: /resource whatsnew.txt). Newest first.
 # "## version | yyyy-mm-dd | title", then one "- " line per point.
 
+## 1.5.2 | 2026-12-23 | Digitally signed
+- Cursor Selector is digitally signed now. Windows names its publisher, Bogdan Tucu, instead of "Unknown publisher". Windows can still show "Windows protected your PC" for a while, until the new certificate has earned its trust: choose More info, then Run anyway.
+
 ## 1.5.0 | 2026-11-23 | A Windows 11 look, and cursors you can try
 - Cursor Selector now looks like the rest of Windows 11: the same greys, your own accent colour, Segoe UI and plain headings, without the glow it had before.
 - Every scheme in the list shows three of its cursors (normal, link and busy), so Bibata Amber and Bibata Ice no longer look alike.

@@ -21,8 +21,8 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyCompany("Protagonist Labs")]
 [assembly: System.Reflection.AssemblyProduct("Cursor Selector")]
 [assembly: System.Reflection.AssemblyCopyright("Copyright (c) 2026 Protagonist Labs. MIT licence")]
-[assembly: System.Reflection.AssemblyVersion("1.5.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.5.0")]
+[assembly: System.Reflection.AssemblyVersion("1.5.2")]
+[assembly: System.Reflection.AssemblyFileVersion("1.5.2")]
 
 namespace CursorSelector
 {
@@ -54,6 +54,10 @@ namespace CursorSelector
         [return: MarshalAs(UnmanagedType.Bool)]
         internal static extern bool SystemParametersInfo(uint uiAction, uint uiParam, [MarshalAs(UnmanagedType.Bool)] out bool pvParam, uint fWinIni);
         internal const uint SPI_GETCLIENTAREAANIMATION = 0x1042;
+
+        // APPMODEL_ERROR_NO_PACKAGE (15700) outside an MSIX package; Windows 7 has no such function.
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        internal static extern int GetCurrentPackageFullName(ref int packageFullNameLength, System.Text.StringBuilder packageFullName);
 
         [StructLayout(LayoutKind.Sequential)]
         internal struct RECT { public int Left, Top, Right, Bottom; }
@@ -2189,6 +2193,11 @@ namespace CursorSelector
         private void CheckForUpdates(bool manual)
         {
             if (_checking) return;
+            if (Program.Store)
+            {
+                if (manual) Confirm("The Microsoft Store keeps this copy of Cursor Selector up to date.");
+                return;
+            }
             _checking = true;
             if (manual) Confirm("Checking for updates…");
             System.Threading.ThreadPool.QueueUserWorkItem(delegate
@@ -3037,6 +3046,15 @@ namespace CursorSelector
     internal static class Program
     {
         internal static readonly string Version = typeof(Program).Assembly.GetName().Version.ToString(3);
+
+        /// <summary>The Microsoft Store build (an MSIX package): the Store updates it, so the in-place update stays off.</summary>
+        internal static readonly bool Store = Packaged();
+
+        private static bool Packaged()
+        {
+            try { int length = 0; return Native.GetCurrentPackageFullName(ref length, null) != 15700; }
+            catch (EntryPointNotFoundException) { return false; }
+        }
 
         [STAThread]
         private static void Main()
