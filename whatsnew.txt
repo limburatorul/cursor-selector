@@ -1,6 +1,10 @@
 # What's new, built into the exe (build.cmd: /resource whatsnew.txt). Newest first.
 # "## version | yyyy-mm-dd | title", then one "- " line per point.
 
+## 1.5.3 | 2026-12-26 | A new version tells you when it is ready
+- Cursor Selector fetches a new version by itself, checks it, and says so quietly at the bottom of the sidebar: **Install and restart**, or Later, which leaves one line with **Install version**.
+- Questions, messages and tooltips now look like the rest of Cursor Selector instead of the old Windows boxes.
+
 ## 1.5.2 | 2026-12-23 | Digitally signed
 - Cursor Selector is digitally signed now. Windows names its publisher, Bogdan Tucu, instead of "Unknown publisher". Windows can still show "Windows protected your PC" for a while, until the new certificate has earned its trust: choose More info, then Run anyway.
 

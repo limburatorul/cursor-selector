@@ -21,8 +21,8 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyCompany("Protagonist Labs")]
 [assembly: System.Reflection.AssemblyProduct("Cursor Selector")]
 [assembly: System.Reflection.AssemblyCopyright("Copyright (c) 2026 Protagonist Labs. MIT licence")]
-[assembly: System.Reflection.AssemblyVersion("1.5.2")]
-[assembly: System.Reflection.AssemblyFileVersion("1.5.2")]
+[assembly: System.Reflection.AssemblyVersion("1.5.3")]
+[assembly: System.Reflection.AssemblyFileVersion("1.5.3")]
 
 namespace CursorSelector
 {
@@ -527,11 +527,26 @@ namespace CursorSelector
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint
                    | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
             TabStop = true;
+            AccessibleRole = AccessibleRole.PushButton;
             Text = text;
             Primary = primary;
             Font = Theme.FontBody;
             BackColor = Theme.Ground;
             _fade = new Fade(90, Invalidate);
+        }
+
+        // a screen reader's "press" does nothing on a hand-drawn control unless it is wired to the click
+        protected override AccessibleObject CreateAccessibilityInstance() { return new Pressable(this); }
+
+        private sealed class Pressable : ControlAccessibleObject
+        {
+            internal Pressable(FlatButton owner) : base(owner) { }
+            public override string DefaultAction { get { return "Press"; } }
+            public override void DoDefaultAction()
+            {
+                var button = (FlatButton)Owner;
+                if (button.Enabled) button.OnClick(EventArgs.Empty);
+            }
         }
 
         protected override void OnMouseEnter(EventArgs e) { _hover = true; _fade.Go(1); base.OnMouseEnter(e); }
@@ -745,6 +760,12 @@ namespace CursorSelector
             };
             Field.GotFocus += delegate { Field.BackColor = Typing; Invalidate(); };
             Field.LostFocus += delegate { Field.BackColor = Rest; Invalidate(); };
+            var edit = DarkMenu.Build();
+            edit.Items.Add("Cut", null, delegate { Field.Cut(); });
+            edit.Items.Add("Copy", null, delegate { Field.Copy(); });
+            edit.Items.Add("Paste", null, delegate { Field.Paste(); });
+            edit.Items.Add("Select all", null, delegate { Field.SelectAll(); });
+            Field.ContextMenuStrip = edit;
             Controls.Add(Field);
             Click += delegate { Field.Focus(); };
         }
@@ -1344,6 +1365,191 @@ namespace CursorSelector
         }
     }
 
+    /// <summary>Text that wraps even where there is no space to wrap at (a long folder path).</summary>
+    internal sealed class WrapLabel : Label
+    {
+        internal const TextFormatFlags Flags = TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix;
+
+        internal static int HeightOf(string text, Font font, int width)
+        {
+            return TextRenderer.MeasureText(text, font, new Size(width, int.MaxValue), Flags).Height + 2;
+        }
+
+        protected override void OnPaint(PaintEventArgs e) { TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, ForeColor, Flags); }
+    }
+
+    /// <summary>A question or a message in the app's own look, in place of Windows' message box.</summary>
+    internal sealed class Dialog : Form
+    {
+        private readonly int _footer;
+
+        /// <summary>True when the blue button was chosen. With <paramref name="destructive"/>, Enter starts on Cancel.</summary>
+        internal static bool Show(Form owner, string title, string text, string yes = "OK", bool cancel = false, bool destructive = false)
+        {
+            using (var dialog = new Dialog(title, text, yes, cancel, destructive))
+                return dialog.ShowDialog(owner) == DialogResult.OK;
+        }
+
+        internal Dialog(string title, string text, string yes, bool cancel, bool destructive)
+        {
+            float scale;
+            using (var g = CreateGraphics()) scale = g.DpiX / 96f;
+            Func<int, int> px = v => (int)Math.Round(v * scale);
+            int width = px(440), inner = width - px(48), head = WrapLabel.HeightOf(title, Theme.FontSubtitle, inner);
+            int body = Math.Min(px(360), WrapLabel.HeightOf(text, Theme.FontBody, inner));
+            _footer = px(72);
+
+            Text = "Cursor Selector";
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = MinimizeBox = false;
+            ShowIcon = false;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.CenterParent;
+            ClientSize = new Size(width, px(20) + head + px(8) + body + px(20) + _footer);
+            BackColor = Theme.Panel;
+            Font = Theme.FontBody;
+
+            Controls.Add(new WrapLabel { Text = title, Font = Theme.FontSubtitle, ForeColor = Theme.Text, Bounds = new Rectangle(px(24), px(20), inner, head) });
+            Controls.Add(new WrapLabel { Text = text, ForeColor = Theme.Dim, Bounds = new Rectangle(px(24), px(28) + head, inner, body) });
+
+            int top = ClientSize.Height - _footer + px(20), wide = px(120);
+            var ok = new FlatButton(yes, true) { Bounds = new Rectangle(width - px(24) - wide - (cancel ? wide + px(8) : 0), top, wide, px(32)), BackColor = Theme.Ground2 };
+            ok.Click += delegate { DialogResult = DialogResult.OK; };
+            Controls.Add(ok);
+            var safe = ok;
+            if (cancel)
+            {
+                var no = new FlatButton("Cancel", false) { Bounds = new Rectangle(width - px(24) - wide, top, wide, px(32)), BackColor = Theme.Ground2 };
+                no.Click += delegate { DialogResult = DialogResult.Cancel; };
+                Controls.Add(no);
+                if (destructive) safe = no;
+            }
+            Shown += delegate { safe.Select(); };
+            KeyPreview = true;
+            KeyDown += delegate(object s, KeyEventArgs e) { if (e.KeyCode == Keys.Escape) DialogResult = DialogResult.Cancel; };
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            int on = 1;
+            if (Native.DwmSetWindowAttribute(Handle, 20, ref on, sizeof(int)) != 0)
+                Native.DwmSetWindowAttribute(Handle, 19, ref on, sizeof(int));
+            int caption = Theme.Panel.B << 16 | Theme.Panel.G << 8 | Theme.Panel.R;
+            Native.DwmSetWindowAttribute(Handle, 35, ref caption, sizeof(int));
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(Theme.Panel);
+            using (var footer = new SolidBrush(Theme.Ground2))
+                g.FillRectangle(footer, 0, ClientSize.Height - _footer, ClientSize.Width, _footer);
+            using (var line = new Pen(Theme.Edge))
+                g.DrawLine(line, 0, ClientSize.Height - _footer, ClientSize.Width, ClientSize.Height - _footer);
+        }
+    }
+
+    /// <summary>
+    /// A downloaded version, at the bottom of the sidebar: a small bar with Install and restart and Later, and after
+    /// Later one line. A newer version brings the whole bar back.
+    /// </summary>
+    internal sealed class UpdateBar : Panel
+    {
+        private const int Wide = 284;
+        private readonly Label _title = new Label { AutoSize = false, Bounds = new Rectangle(12, 16, Wide - 24, 20), BackColor = Theme.Panel, ForeColor = Theme.Text, UseMnemonic = false };
+        private readonly WrapLabel _notes = new WrapLabel { BackColor = Theme.Panel, ForeColor = Theme.Dim };
+        private readonly FlatButton _go = new FlatButton("Install and restart", true) { Size = new Size(160, 30), BackColor = Theme.Panel };
+        private readonly FlatButton _no = new FlatButton("Later", false) { Size = new Size(84, 30), BackColor = Theme.Panel };
+        private readonly LinkLabel _line = new LinkLabel
+        {
+            AutoSize = false, Bounds = new Rectangle(0, 8, Wide, 22), TextAlign = ContentAlignment.MiddleCenter,
+            LinkColor = Theme.AccentText, ActiveLinkColor = Theme.Accent, LinkBehavior = LinkBehavior.HoverUnderline
+        };
+
+        internal Version Version { get; private set; }
+        internal bool Folded { get; private set; }
+
+        internal UpdateBar(Action install)
+        {
+            Dock = DockStyle.Bottom;
+            BackColor = Theme.Ground2;
+            Visible = false;
+            AccessibleRole = AccessibleRole.Grouping;
+            _title.Font = Theme.FontBodyStrong;
+            _notes.Font = _line.Font = Theme.FontSmall;
+            _go.Click += delegate { install(); };
+            _no.Click += delegate { Later(); };
+            _line.LinkClicked += delegate { install(); };
+            Controls.AddRange(new Control[] { _title, _notes, _go, _no, _line });
+        }
+
+        internal void Offer(Version version, string notes)
+        {
+            if (!version.Equals(Version)) { Version = version; Folded = false; }
+            Lay("Version " + version + " is ready", notes, true);
+        }
+
+        internal void Later() { Folded = true; Lay("", "", true); }
+
+        /// <summary>Said in the bar; the version is forgotten, so the next download of it is news again.</summary>
+        internal void Failed(string why)
+        {
+            Version = null;
+            Folded = false;
+            Lay("Update not installed", why, false);
+        }
+
+        private void Lay(string title, string notes, bool buttons)
+        {
+            if (!Folded) { _title.Text = title; _notes.Text = notes; AccessibleName = title + ". " + notes; }
+            int body = notes.Length == 0 || Folded ? 0 : Math.Min(32, WrapLabel.HeightOf(notes, _notes.Font, Wide - 24));
+            _notes.Bounds = new Rectangle(12, 38, Wide - 24, body);
+            _go.Location = new Point(12, 46 + body);
+            _no.Location = new Point(180, 46 + body);
+            _title.Visible = _notes.Visible = !Folded;
+            _go.Visible = _no.Visible = !Folded && buttons;
+            _line.Visible = Folded;
+            _line.Text = "Install version " + Version;
+            _line.Links.Clear();
+            _line.Links.Add(0, _line.Text.Length);
+            Height = Folded ? 30 : buttons ? 88 + body : 48 + body;
+            Visible = true;
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            if (Folded) return;
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            Theme.FillRounded(e.Graphics, new Rectangle(0, 8, Wide - 1, Height - 9), Theme.Radius, Theme.Panel);
+        }
+    }
+
+    /// <summary>Windows' tooltip, drawn in the menus' colours.</summary>
+    internal static class Tip
+    {
+        private const TextFormatFlags Flags = TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix;
+
+        internal static ToolTip Set(Control control, string text)
+        {
+            var tip = new ToolTip { OwnerDraw = true };
+            tip.Popup += delegate(object s, PopupEventArgs e)
+            {
+                var size = TextRenderer.MeasureText(text, Theme.FontSmall, new Size(360, 0), Flags);
+                e.ToolTipSize = new Size(size.Width + 16, size.Height + 10);
+            };
+            tip.Draw += delegate(object s, DrawToolTipEventArgs e)
+            {
+                using (var fill = new SolidBrush(Theme.MenuFill)) e.Graphics.FillRectangle(fill, e.Bounds);
+                using (var pen = new Pen(Theme.EdgeBright)) e.Graphics.DrawRectangle(pen, 0, 0, e.Bounds.Width - 1, e.Bounds.Height - 1);
+                TextRenderer.DrawText(e.Graphics, text, Theme.FontSmall, Rectangle.Inflate(e.Bounds, -8, -5), Theme.Text, Flags);
+            };
+            tip.SetToolTip(control, text);
+            return tip;
+        }
+    }
+
     internal sealed class MainForm : Form
     {
         private readonly string _libraryDir;
@@ -1365,6 +1571,7 @@ namespace CursorSelector
         private readonly Timer _nudgeFrame = new Timer { Interval = 15 };
         private readonly System.Diagnostics.Stopwatch _nudgeClock = new System.Diagnostics.Stopwatch();
         private bool _checking;
+        private UpdateBar _update;
 
         private readonly Dictionary<string, RoleTile> _tiles = new Dictionary<string, RoleTile>(StringComparer.Ordinal);
         private List<IntPtr> _liveHandles = new List<IntPtr>();
@@ -1501,9 +1708,9 @@ namespace CursorSelector
         {
             var scheme = Selected;
             if (scheme == null || !scheme.FromLibrary) return;
-            if (MessageBox.Show(this,
+            if (!Dialog.Show(this, "Remove " + scheme.Name,
                     "Delete the folder\n" + scheme.Location + "\n\nThe cursor files in it go to the Recycle Bin.",
-                    "Remove " + scheme.Name, MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK)
+                    "Remove", true, true))
                 return;
             try
             {
@@ -1514,8 +1721,7 @@ namespace CursorSelector
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, "Could not remove it:\n" + ex.Message,
-                    "Cursor Selector", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Dialog.Show(this, "Could not remove it", ex.Message);
             }
             RefreshList(null);
         }
@@ -1580,13 +1786,13 @@ namespace CursorSelector
                 var scheme = Selected;
                 show.Enabled = scheme != null && scheme.Location != null && Directory.Exists(scheme.Location);
                 remove.Enabled = scheme != null && scheme.FromLibrary;
-                update.Text = "Check for updates  (" + Program.Version + ")";
+                update.Text = Updater.Waiting != null ? "Install version " + Updater.Waiting : "Check for updates  (" + Program.Version + ")";
             };
             show.Click += delegate { ShowFiles(); };
             remove.Click += delegate { RemoveSelected(); };
             openLibrary.Click += delegate { System.Diagnostics.Process.Start("explorer.exe", _libraryDir); };
             refresh.Click += delegate { RefreshList(null); };
-            update.Click += delegate { CheckForUpdates(true); };
+            update.Click += delegate { if (Updater.Waiting != null) Install(); else CheckForUpdates(true); };
             more.Click += delegate { OpenLink("https://protagonistlabs.app/?utm_source=cursorselector&utm_medium=app&utm_campaign=more-apps"); };
 
             _more.Click += delegate
@@ -1664,7 +1870,7 @@ namespace CursorSelector
                 Dock = DockStyle.Right, Width = 32, BackColor = Theme.Ground2
             };
             import.Click += OnImport;
-            new ToolTip().SetToolTip(import, "Import and apply a cursor pack (.zip or folder). You can also drop one on the window.");
+            Tip.Set(import, "Import and apply a cursor pack (.zip or folder). You can also drop one on the window.");
             searchRow.Controls.Add(_searchBox);
             searchRow.Controls.Add(new Panel { Dock = DockStyle.Right, Width = 6, BackColor = Theme.Ground2 });
             searchRow.Controls.Add(import);
@@ -1682,7 +1888,7 @@ namespace CursorSelector
             _pizza.Margin = new Padding(0, 0, 0, 10);
             _pizza.BackColor = Theme.Ground2;
             _pizza.Click += delegate { OpenLink("https://buymeacoffee.com/protagonistlabs"); };
-            new ToolTip().SetToolTip(_pizza, "Optional. It goes toward code signing and a Steam listing.");
+            Tip.Set(_pizza, "Optional. It goes toward code signing and a Steam listing.");
 
             const string mail = "Feedback", site = "Website", news = "What's new";
             var links = Hyperlinks(mail + "     " + site + "     " + news, inner);
@@ -1695,7 +1901,7 @@ namespace CursorSelector
                 OpenLink((string)e.Link.LinkData);
             };
             links.LinkClicked += open;
-            new ToolTip().SetToolTip(links, "feedback@protagonistlabs.app");
+            Tip.Set(links, "feedback@protagonistlabs.app");
             bottom.Controls.Add(_pizza);
             bottom.Controls.Add(links);
 
@@ -1722,6 +1928,8 @@ namespace CursorSelector
             left.Controls.Add(_list);
             left.Controls.Add(searchRow);
             left.Controls.Add(bottom);
+            _update = new UpdateBar(Install);
+            left.Controls.Add(_update);
             Controls.Add(left);
         }
 
@@ -1914,8 +2122,8 @@ namespace CursorSelector
             _apply.Margin = new Padding(16, 0, 0, 0);
             _apply.Click += OnApply;
             _restore.Click += OnRestore;
-            new ToolTip().SetToolTip(_restore, "Put back the cursors you had before Cursor Selector first changed them.");
-            new ToolTip().SetToolTip(_more, "More options");
+            Tip.Set(_restore, "Put back the cursors you had before Cursor Selector first changed them.");
+            Tip.Set(_more, "More options");
             BuildMoreMenu();
             commands.Controls.AddRange(new Control[] { _more, _restore, _apply });
 
@@ -1969,7 +2177,7 @@ namespace CursorSelector
             _status.LinkBehavior = LinkBehavior.HoverUnderline;
             _status.TextAlign = ContentAlignment.MiddleLeft;
             _status.AutoEllipsis = true;
-            _status.LinkClicked += delegate { JumpToActive(); };
+            _status.LinkClicked += delegate(object s, LinkLabelLinkClickedEventArgs e) { JumpToActive(); };
 
             right.Controls.Add(_flow);
             right.Controls.Add(hint);
@@ -2204,15 +2412,33 @@ namespace CursorSelector
             {
                 bool failed;
                 var waiting = Updater.UpdateInPlace(out failed);
+                if (IsDisposed || !IsHandleCreated) return;   // closed while it downloaded
                 BeginInvoke((Action)delegate
                 {
                     _checking = false;
-                    if (waiting != null) Confirm("Updated to " + waiting + " — the next start opens it");
+                    if (waiting != null) Offer(waiting);
                     else if (!manual) return;
                     else if (failed) Confirm("Couldn't check for updates — no connection or GitHub is busy. Try again later.");
                     else Confirm("You have the latest version (" + Program.Version + ")");
                 });
             });
+        }
+
+        /// <summary>The downloaded version: a small bar at the bottom of the sidebar, nothing floating.</summary>
+        private void Offer(Version version)
+        {
+            _confirm.Stop();
+            ShowActive();
+            _update.Offer(version, Updater.Notes);
+        }
+
+        private void Install()
+        {
+            if (Updater.Restart()) { Close(); return; }
+            // the file was changed on the disk: not run, said in the bar and fetched again
+            _update.Failed("The downloaded file could not be used. Fetching it again.");
+            ShowActive();
+            CheckForUpdates(false);
         }
 
         /// <summary>
@@ -2239,8 +2465,7 @@ namespace CursorSelector
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, "Could not apply the scheme:\n" + ex.Message,
-                    "Cursor Selector", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Dialog.Show(this, "Could not apply the scheme", ex.Message);
             }
             _restore.Enabled = File.Exists(_backupFile);
         }
@@ -2256,8 +2481,7 @@ namespace CursorSelector
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, "Could not restore:\n" + ex.Message,
-                    "Cursor Selector", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Dialog.Show(this, "Could not restore", ex.Message);
             }
         }
 
@@ -2362,8 +2586,7 @@ namespace CursorSelector
 
                     if (!HasCursors(source))
                     {
-                        MessageBox.Show(this, "No .cur or .ani files in '" + Path.GetFileName(full) + "'.",
-                            "Cursor Selector", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        Dialog.Show(this, "Nothing to import", "No .cur or .ani files in '" + Path.GetFileName(full) + "'.");
                         return;
                     }
 
@@ -2394,8 +2617,7 @@ namespace CursorSelector
             catch (Exception ex)
             {
                 // Arhiva corupta, fisiere blocate, disc plin: toate reale la un import.
-                MessageBox.Show(this, "Could not import:\n" + ex.Message,
-                    "Cursor Selector", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Dialog.Show(this, "Could not import", ex.Message);
                 return;
             }
             finally
@@ -2409,8 +2631,7 @@ namespace CursorSelector
             var scheme = _list.SelectedItem as Scheme;
             if (scheme == null || !string.Equals(scheme.Location, destination, StringComparison.OrdinalIgnoreCase))
             {
-                MessageBox.Show(this, "Imported, but no cursor roles could be matched in '" + Path.GetFileName(destination) + "'.",
-                    "Cursor Selector", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Dialog.Show(this, "No cursor roles found", "Imported, but no cursor roles could be matched in '" + Path.GetFileName(destination) + "'.");
                 return;
             }
             OnApply(this, EventArgs.Empty);
@@ -2527,8 +2748,20 @@ namespace CursorSelector
     /// </summary>
     internal static class Updater
     {
-        private const string Repo = "limburatorul/cursor-selector", Asset = "CursorSelector.exe";
+        private const string Asset = "CursorSelector.exe";
+        // Unde se citesc release-urile, ce fisier se schimba si cum porneste; testele pun aici pe ale lor.
+        internal static string Feed = "https://api.github.com/repos/limburatorul/cursor-selector/releases/latest";
+        internal static string Exe = Application.ExecutablePath;
+        internal static Action<string> Start = exe => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe) { UseShellExecute = true });
+
         private static Version _waiting;   // ce asteapta deja urmatoarea pornire; nu descarcam de doua ori
+        private static long _size;
+        private static string _sha = "";
+
+        internal static Version Waiting { get { return _waiting; } }
+
+        /// <summary>A line from the waiting release's notes, for the notice.</summary>
+        internal static string Notes = "";
 
         /// <summary>
         /// Versiunea care asteapta urmatoarea pornire, sau null cand n-a fost nimic de facut. failed spune daca
@@ -2540,10 +2773,10 @@ namespace CursorSelector
             failed = false;
             if (_waiting != null) return _waiting;
             failed = true;
-            string exe = Application.ExecutablePath;
-            try { File.Delete(exe + ".old"); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-
-            string fresh = exe + ".new";
+            string exe = Exe;
+            Delete(exe + ".old");
+            string fresh = exe + ".part";
+            Delete(fresh);   // cut off by closing the app
             try
             {
                 // Framework-ul vechi nu porneste singur cu TLS 1.2, iar GitHub nu primeste altceva.
@@ -2551,9 +2784,9 @@ namespace CursorSelector
                 Dictionary<string, object> root;
                 using (var web = new System.Net.WebClient())
                 {
+                    web.Encoding = System.Text.Encoding.UTF8;
                     web.Headers[System.Net.HttpRequestHeader.UserAgent] = "CursorSelector";
-                    root = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(
-                        web.DownloadString("https://api.github.com/repos/" + Repo + "/releases/latest"));
+                    root = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(web.DownloadString(Feed));
                 }
                 Version latest, current = new Version(Program.Version);
                 if (!Version.TryParse(((root["tag_name"] as string) ?? "").TrimStart('v', 'V'), out latest)) return null;
@@ -2565,25 +2798,27 @@ namespace CursorSelector
                 object d;
                 string digest = asset.TryGetValue("digest", out d) ? d as string : null;
                 if (digest == null || !digest.StartsWith("sha256:")) return null;   // n-avem cu ce verifica: nu se ruleaza
+                _size = Convert.ToInt64(asset["size"]);
+                _sha = digest.Substring(7);
+                Notes = FirstLine(root.TryGetValue("body", out d) ? d as string : null);
 
-                using (var web = new System.Net.WebClient())
+                // Another copy of the app already put this release in place: not downloaded again.
+                if (!Verified(exe))
                 {
-                    web.Headers[System.Net.HttpRequestHeader.UserAgent] = "CursorSelector";
-                    web.DownloadFile((string)asset["browser_download_url"], fresh);
+                    using (var web = new System.Net.WebClient())
+                    {
+                        web.Headers[System.Net.HttpRequestHeader.UserAgent] = "CursorSelector";
+                        web.DownloadFile((string)asset["browser_download_url"], fresh);
+                    }
+
+                    // Marimea prinde o descarcare taiata, checksum-ul restul; o copie diferita nu porneste niciodata.
+                    if (!Verified(fresh)) { Delete(fresh); return null; }
+
+                    if (File.Exists(exe + ".old")) File.Delete(exe + ".old");
+                    File.Move(exe, exe + ".old");
+                    try { File.Move(fresh, exe); }
+                    catch { File.Move(exe + ".old", exe); throw; }   // dosarul nu ramane niciodata fara .exe
                 }
-
-                // Marimea prinde o descarcare taiata, checksum-ul restul; o copie diferita nu porneste niciodata.
-                if (new FileInfo(fresh).Length != Convert.ToInt64(asset["size"])) { File.Delete(fresh); return null; }
-                string hash;
-                using (var sha = new System.Security.Cryptography.SHA256Managed())
-                using (var file = File.OpenRead(fresh))
-                    hash = BitConverter.ToString(sha.ComputeHash(file)).Replace("-", "");
-                if (!hash.Equals(digest.Substring(7), StringComparison.OrdinalIgnoreCase)) { File.Delete(fresh); return null; }
-
-                if (File.Exists(exe + ".old")) File.Delete(exe + ".old");
-                File.Move(exe, exe + ".old");
-                try { File.Move(fresh, exe); }
-                catch { File.Move(exe + ".old", exe); throw; }   // dosarul nu ramane niciodata fara .exe
                 failed = false;
                 return _waiting = latest;
             }
@@ -2593,9 +2828,50 @@ namespace CursorSelector
                 if (!(ex is System.Net.WebException || ex is IOException || ex is UnauthorizedAccessException
                       || ex is ArgumentException || ex is InvalidOperationException || ex is KeyNotFoundException
                       || ex is InvalidCastException || ex is FormatException)) throw;
-                try { File.Delete(fresh); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                Delete(fresh);
                 return null;
             }
+        }
+
+        /// <summary>Starts the swapped-in version, checked once more first. False when it isn't the file that was
+        /// verified any more: the old one is put back, nothing is started and the next check downloads again.</summary>
+        internal static bool Restart()
+        {
+            if (_waiting == null) return false;
+            string exe = Exe;
+            try
+            {
+                if (Verified(exe)) { Start(exe); return true; }
+                if (File.Exists(exe + ".old")) { File.Delete(exe); File.Move(exe + ".old", exe); }
+            }
+            catch (Exception ex)
+            {
+                if (!(ex is IOException || ex is UnauthorizedAccessException || ex is System.ComponentModel.Win32Exception)) throw;
+            }
+            _waiting = null;
+            return false;
+        }
+
+        private static bool Verified(string path)
+        {
+            if (!File.Exists(path) || new FileInfo(path).Length != _size) return false;
+            using (var sha = new System.Security.Cryptography.SHA256Managed())
+            using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+                return BitConverter.ToString(sha.ComputeHash(file)).Replace("-", "").Equals(_sha, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static void Delete(string path)
+        {
+            try { File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+
+        /// <summary>The first line of the release notes that says something, without its Markdown.</summary>
+        internal static string FirstLine(string body)
+        {
+            var line = (body ?? "").Split('\n').Select(l => l.Trim().TrimStart('-', ' '))
+                .FirstOrDefault(l => l.Length > 0 && !l.StartsWith("#") && !l.Contains("sha256:")) ?? "";
+            line = Regex.Replace(line, @"\[([^\]]*)\]\([^)]*\)", "$1").Replace("**", "").Replace("`", "");
+            return line.Length > 180 ? line.Substring(0, line.LastIndexOf(' ', 180)) + "…" : line;
         }
     }
 
@@ -2838,6 +3114,8 @@ namespace CursorSelector
                 Dock = DockStyle.Left, Width = 232, FlowDirection = FlowDirection.TopDown, WrapContents = false,
                 AutoScroll = true, Padding = new Padding(18, 16, 0, 12), BackColor = Theme.Ground2
             };
+            nav.HandleCreated += delegate { Native.SetWindowTheme(nav.Handle, "DarkMode_Explorer", null); };
+            _notes.HandleCreated += delegate { Native.SetWindowTheme(_notes.Handle, "DarkMode_Explorer", null); };
             string month = null;
             for (int i = 0; i < _releases.Count; i++)
             {
@@ -2855,7 +3133,7 @@ namespace CursorSelector
                 var row = new Row(r.Version, i == 0 ? "Latest" : r.Date.ToString("d MMM", System.Globalization.CultureInfo.InvariantCulture)) { AccessibleName = r.Version + ", " + r.Title };
                 int index = i;
                 row.Click += delegate { ShowRelease(index); };
-                new ToolTip().SetToolTip(row, r.Title);
+                Tip.Set(row, r.Title);
                 _rows.Add(row);
                 nav.Controls.Add(row);
             }
